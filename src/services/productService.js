@@ -9,7 +9,6 @@ const {
     getStoreMapCache
 } = require("./cacheService");
 
-
 const STORE_ID = "62fa94df8c13af2e242eba16";
 const SHOP_URL = "https://shop.amul.com";
 
@@ -42,10 +41,7 @@ async function applySetCookies(jar, setCookies, requestUrl) {
 
         cookie.domain = requestHost;
 
-        await jar.setCookie(
-            cookie.toString(),
-            requestUrl
-        );
+        await jar.setCookie(cookie.toString(), requestUrl);
     }
 }
 
@@ -78,8 +74,6 @@ async function setStorePreference(jar, sessionTid, alias) {
 }
 
 
-// Builds the Amul product API query.
-// The fields used by the stock checker are preserved.
 function buildProductQuery(storeId, start) {
     const params = new URLSearchParams();
 
@@ -137,18 +131,15 @@ function buildProductQuery(storeId, start) {
 }
 
 
-// Fetches one page from Amul.
 async function fetchProductsPage(storeId, start, retryOnAuth = true) {
-    let session = getSessionCache();
+    const session = getSessionCache();
 
     try {
         const storeMap = getStoreMapCache();
         const alias = storeMap.get(storeId);
 
         if (!alias) {
-            throw new Error(
-                `Alias not found for store ${storeId}`
-            );
+            throw new Error(`Alias not found for store ${storeId}`);
         }
 
         await setStorePreference(
@@ -212,8 +203,7 @@ async function fetchProductsPage(storeId, start, retryOnAuth = true) {
 }
 
 
-// Existing stock-checker function.
-// IMPORTANT: It continues returning the original Amul product array.
+// Preserved for the existing stock checker.
 async function getProducts(storeId) {
     const result = await fetchProductsPage(storeId, 0);
 
@@ -221,7 +211,7 @@ async function getProducts(storeId) {
 }
 
 
-// Converts an Amul image path into a complete image URL.
+// Converts Amul image paths into complete URLs.
 function getProductImageUrl(imagePath, fileBaseUrl) {
     if (
         typeof imagePath !== "string" ||
@@ -233,27 +223,33 @@ function getProductImageUrl(imagePath, fileBaseUrl) {
     try {
         const path = imagePath.trim();
 
+        // Already an absolute URL.
         if (/^https?:\/\//i.test(path)) {
             return path;
+        }
+
+        if (!fileBaseUrl) {
+            return null;
         }
 
         const baseUrl = fileBaseUrl.endsWith("/")
             ? fileBaseUrl
             : `${fileBaseUrl}/`;
 
-        // Some Amul image paths already include /s/{storeId}/.
-        // Resolve those from the website root to avoid duplicating it.
+        // Paths beginning with s/ belong to the website root.
         if (
             path.startsWith("s/") ||
             path.startsWith("/s/")
         ) {
+            const origin = new URL(baseUrl).origin;
+
             return new URL(
                 path.replace(/^\/+/, ""),
-                `${new URL(baseUrl).origin}/`
+                `${origin}/`
             ).href;
         }
 
-        // Other image paths are relative to fileBaseUrl.
+        // Other paths are relative to fileBaseUrl.
         return new URL(path, baseUrl).href;
 
     } catch {
@@ -262,8 +258,7 @@ function getProductImageUrl(imagePath, fileBaseUrl) {
 }
 
 
-// Fetches the complete protein catalogue across all API pages.
-// Returns only the fields required by the V2 catalogue.
+// Fetches the complete protein catalogue.
 async function getProductCatalogue(storeId) {
     const productsById = new Map();
 
@@ -290,6 +285,26 @@ async function getProductCatalogue(storeId) {
             break;
         }
 
+        if (pageNumber === 0) {
+            console.log("\n========== AMUL IMAGE DEBUG ==========");
+            console.log("fileBaseUrl:", fileBaseUrl);
+
+            console.log(
+                "First 3 products:",
+                JSON.stringify(
+                    page.slice(0, 3).map(product => ({
+                        id: product._id,
+                        name: product.name,
+                        images: product.images
+                    })),
+                    null,
+                    2
+                )
+            );
+
+            console.log("======================================\n");
+        }
+
         let newProductsFound = 0;
 
         for (const product of page) {
@@ -308,22 +323,22 @@ async function getProductCatalogue(storeId) {
                 )
                 : null;
 
+            const imageUrl = getProductImageUrl(
+                firstImage?.image,
+                result.fileBaseUrl || fileBaseUrl
+            );
+
             productsById.set(product._id, {
                 id: product._id,
                 name: product.name || "Unnamed Product",
-                imageUrl: getProductImageUrl(
-                    firstImage?.image,
-                    result.fileBaseUrl || fileBaseUrl || ""
-                )
+                imageUrl
             });
         }
 
-        // Stop if the API returns a short page.
         if (page.length < PAGE_SIZE) {
             break;
         }
 
-        // Prevent an infinite loop if the API repeats a page.
         if (newProductsFound === 0) {
             console.warn(
                 `Catalogue pagination stopped: no new products at start=${start}.`
@@ -340,7 +355,18 @@ async function getProductCatalogue(storeId) {
         );
     }
 
-    return Array.from(productsById.values());
+    const catalogue = Array.from(productsById.values());
+
+    console.log("\nCatalogue image extraction:");
+    console.log(`Products: ${catalogue.length}`);
+    console.log(
+        `Images found: ${catalogue.filter(p => p.imageUrl).length}`
+    );
+    console.log(
+        `Images missing: ${catalogue.filter(p => !p.imageUrl).length}`
+    );
+
+    return catalogue;
 }
 
 
